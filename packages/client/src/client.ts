@@ -55,6 +55,11 @@ export class GrabstreamClient extends GrabstreamClientEmitter {
       connectionTimeoutMs:
         options.connectionTimeoutMs ?? DEFAULT_CONNECTION_TIMEOUT_MS
     }
+
+    // Listen for peer connection events to send streams when connected
+    this.on('peer:connected', (remotePeer: RemotePeer) => {
+      this.sendLocalStreamsToPeer(remotePeer)
+    })
   }
 
   get localStreams(): LocalStream[] {
@@ -578,12 +583,8 @@ export class GrabstreamClient extends GrabstreamClientEmitter {
     })
     this.peers.set(peerId, remotePeer)
 
-    for (const localStream of this.peer?.streams || []) {
-      await remotePeer.sendStream({
-        type: localStream.type,
-        stream: localStream.stream
-      })
-    }
+    // Don't initiate connection here - let handleRoomJoinedMessage handle initial connections
+    // New peer will initiate connection to existing peers
 
     logger.info('peer:joined', {
       peerId,
@@ -957,8 +958,32 @@ export class GrabstreamClient extends GrabstreamClientEmitter {
       }
     }
 
-    localPeer.leaveRoom()
+    // Only call leaveRoom if actually in a room
+    if (localPeer.isInRoom) {
+      localPeer.leaveRoom()
+    }
     this.peers.clear()
+  }
+
+  private async sendLocalStreamsToPeer(remotePeer: RemotePeer): Promise<void> {
+    if (!this.peer) {
+      return
+    }
+
+    for (const localStream of this.peer.streams) {
+      try {
+        await remotePeer.sendStream({
+          stream: localStream.stream,
+          type: localStream.type
+        })
+      } catch (error) {
+        logger.error('peer:sendStreamFailed', {
+          peerId: remotePeer.id,
+          streamId: localStream.stream.id,
+          error
+        })
+      }
+    }
   }
 
   private cleanup(): void {

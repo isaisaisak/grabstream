@@ -94,22 +94,27 @@ export class RemotePeer {
       this._connection.addTrack(track, stream)
     }
 
-    try {
-      const metadata: StreamMetadata = {
-        streamId: stream.id,
-        type,
-        timestamp: Date.now()
+    const metadata: StreamMetadata = {
+      streamId: stream.id,
+      type,
+      timestamp: Date.now()
+    }
+    this._streamMetadata.set(stream.id, metadata)
+
+    // Try to send metadata if DataChannel is already open
+    if (this._dataChannel && this.dataChannelState === 'open') {
+      try {
+        const message: StreamDataChannelMessage = {
+          type: 'STREAM_METADATA',
+          data: metadata
+        }
+        this.sendData(JSON.stringify(message))
+      } catch (error) {
+        logger.error('peer:sendStreamMetadataFailed', {
+          peerId: this._id,
+          error
+        })
       }
-      const message: StreamDataChannelMessage = {
-        type: 'STREAM_METADATA',
-        data: metadata
-      }
-      this.sendData(JSON.stringify(message))
-    } catch (error) {
-      logger.error('peer:sendStreamMetadataFailed', {
-        peerId: this._id,
-        error
-      })
     }
 
     if (this._connection.signalingState === 'stable') {
@@ -249,6 +254,24 @@ export class RemotePeer {
   private setupDataChannel(channel: RTCDataChannel): void {
     channel.onopen = () => {
       logger.debug('peer:dataChannelOpened', { peerId: this._id })
+      for (const [streamId, metadata] of this._streamMetadata.entries()) {
+        if (this._streams.has(streamId)) {
+          continue
+        }
+        try {
+          const message: StreamDataChannelMessage = {
+            type: 'STREAM_METADATA',
+            data: metadata
+          }
+          this.sendData(JSON.stringify(message))
+        } catch (error) {
+          logger.error('peer:sendPendingMetadataFailed', {
+            peerId: this._id,
+            streamId,
+            error
+          })
+        }
+      }
     }
 
     channel.onmessage = (event) => {
